@@ -1,0 +1,20 @@
+{
+  "applicationID" : "",
+  "blacklist" : [
+
+  ],
+  "githubButton" : false,
+  "idleSeconds" : 300,
+  "logLevel" : "info",
+  "show" : {
+    "activity" : true,
+    "branch" : true,
+    "effort" : true,
+    "elapsed" : true,
+    "logo" : true,
+    "model" : true,
+    "project" : true
+  },
+  "strategy" : "activeFirst",
+  "updateSeconds" : 5
+}
