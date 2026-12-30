@@ -27,7 +27,20 @@ Other commands include `start`, `stop`, `status`, and `logs`. The GUI executable
 
 ## Session visibility
 
-Only local drive paths under the current user's Codex home are supported. Set `CODEX_HOME` as a user environment variable before signing in if needed. WSL, remote containers, network drives, cloud-only tasks and ephemeral sessions are outside this build. The monitor watches the sessions directory recursively and uses Windows Restart Manager to confirm that a Codex process has the rollout open. Windows can delay file notifications. Process exit is checked every five seconds and open file ownership is rechecked every 30 seconds.
+By default the service uses `CODEX_HOME` or `%USERPROFILE%\.codex`. To monitor multiple local profiles, add the following fields to the installed `config.json`, replacing the example paths and updating the existing `strategy` field. Restart the service after saving.
+
+```json
+{
+  "codexHomes": ["C:/Users/Alex/.codex", "C:/Users/Alex/AppData/Local/CodexSecond/home"],
+  "strategy": "activeFirst"
+}
+```
+
+A nonempty `codexHomes` list overrides `CODEX_HOME` for the Windows service. Include every profile you want to share. Use absolute local paths to the directories containing `sessions`. The same display and blacklist settings apply to all profiles. With `activeFirst`, a running task takes priority over an idle one. The latest recognized event breaks ties, regardless of window focus. One Discord card shows the selection.
+
+The monitor watches each sessions directory recursively and uses Windows Restart Manager to confirm that a Codex process has the rollout open. Windows can delay file notifications and file timestamps. Session expiry is based on events inside the rollout. Process exit is checked every five seconds and open file ownership is rechecked every 30 seconds. WSL, remote containers, network drives, cloud-only tasks and ephemeral sessions are outside this build.
+
+While running, `%LOCALAPPDATA%\CodexRPC\diagnostic.txt` shows session counts in profile order, including open idle sessions. The selected profile is numbered from 1, with 0 indicating no recent session. Duplicate paths count once. The report omits project names and chat contents.
 
 For Waiting for approval, the optional hook command is `"%LOCALAPPDATA%\CodexRPC\codex-rpc.exe" hook` in cmd.exe. Use the equivalent absolute path in your Codex hook configuration and escape backslashes in JSON. Installation does not change Codex files.
 

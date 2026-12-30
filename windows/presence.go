@@ -24,7 +24,8 @@ var (
 
 type fields struct{ Project, Model, Effort, Branch, Elapsed, Logo, Activity bool }
 type config struct {
-	ApplicationID              string `json:"applicationID"`
+	ApplicationID              string   `json:"applicationID"`
+	CodexHomes                 []string `json:"codexHomes,omitempty"`
 	Show                       fields
 	Blacklist                  []string
 	UpdateSeconds, IdleSeconds int
@@ -50,6 +51,11 @@ func decodeConfig(data []byte) (config, bool) {
 	}
 	for _, k := range c.Blacklist {
 		if strings.TrimSpace(k) == "" {
+			return c, false
+		}
+	}
+	for _, h := range c.CodexHomes {
+		if !localPath(h) {
 			return c, false
 		}
 	}

@@ -114,12 +114,36 @@ func home() string {
 	h, _ := os.UserHomeDir()
 	return filepath.Join(h, ".codex")
 }
+
+func sessionDirs(c config) []string {
+	homes := c.CodexHomes
+	if len(homes) == 0 {
+		homes = []string{home()}
+	}
+	var dirs []string
+	seen := map[string]bool{}
+	for _, h := range homes {
+		dir := filepath.Join(h, "sessions")
+		key := strings.ToLower(dir)
+		if !seen[key] {
+			seen[key] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
 func rollout(name string) bool {
 	return strings.HasPrefix(filepath.Base(name), "rollout-") && strings.HasSuffix(name, ".jsonl")
 }
 
+type change struct {
+	profile int
+	file    string // Empty requests a rescan of this profile only.
+}
+
 // A tree notification can cover resumed threads in any date directory.
-func watch(dir string, events chan<- string) {
+func watch(dir string, profile int, events chan<- change) {
 	for {
 		name, e := windows.UTF16PtrFromString(dir)
 		if e != nil {
@@ -130,7 +154,7 @@ func watch(dir string, events chan<- string) {
 			time.Sleep(5 * time.Second)
 			continue
 		}
-		events <- ""
+		events <- change{profile: profile}
 		var buf [32768]byte
 		for {
 			var n uint32
@@ -138,7 +162,7 @@ func watch(dir string, events chan<- string) {
 				break
 			}
 			if n == 0 {
-				events <- ""
+				events <- change{profile: profile}
 				continue
 			}
 			for b := buf[:n]; len(b) >= 12; {
@@ -149,7 +173,7 @@ func watch(dir string, events chan<- string) {
 				}
 				file := windows.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(&b[12])), size/2))
 				if filepath.IsLocal(file) && rollout(file) {
-					events <- filepath.Join(dir, file)
+					events <- change{profile, filepath.Join(dir, file)}
 				}
 				if next < 12 || next >= uint32(len(b)) {
 					break
@@ -164,50 +188,86 @@ func watch(dir string, events chan<- string) {
 
 type candidate struct {
 	tail
+	root     int
 	pid      uint32
 	checked  time.Time
 	modified time.Time
 }
 type pool map[string]*candidate
 
-func (p pool) add(name string) {
+func (p pool) add(name string, profile int) {
 	if p[name] == nil {
-		p[name] = &candidate{}
+		p[name] = &candidate{root: profile}
 	}
 }
-func (p pool) scan(dir string, age time.Duration) {
+
+// NTFS can leave LastWriteTime unchanged for the lifetime of a writer.
+// On startup, also consider older open rollouts without parsing closed history
+// or starting a Restart Manager session for every historical file.
+func openByCodex(path string, ids map[uint32]bool) bool {
+	const fileProcessIdsUsingFileInformation = 47
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil || len(ids) == 0 {
+		return false
+	}
+	h, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	var status windows.IO_STATUS_BLOCK
+	var info struct {
+		count uint32
+		pids  [64]uintptr
+	}
+	if windows.NtQueryInformationFile(h, &status, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), fileProcessIdsUsingFileInformation) != nil {
+		return false
+	}
+	for _, pid := range info.pids[:min(int(info.count), len(info.pids))] {
+		if ids[uint32(pid)] {
+			return true
+		}
+	}
+	return false
+}
+
+func (p pool) scan(dir string, profile int, age time.Duration, ids map[uint32]bool) {
 	filepath.WalkDir(dir, func(name string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && d.Type().IsRegular() && rollout(name) {
-			if i, e := d.Info(); e == nil && time.Since(i.ModTime()) < age {
-				p.add(name)
+			if i, e := d.Info(); e == nil && (time.Since(i.ModTime()) < age || openByCodex(name, ids)) {
+				p.add(name, profile)
 			}
 		}
 		return nil
 	})
 }
-func (p pool) sessions(c config) []session {
+func (p pool) sessions(c config, ids map[uint32]bool) []session {
 	var list []session
-	ids := processes()
 	for file, item := range p {
 		info, e := os.Lstat(file)
-		if e != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) >= time.Duration(c.IdleSeconds)*time.Second {
+		if e != nil || !info.Mode().IsRegular() {
 			delete(p, file)
-			continue
-		}
-		if len(ids) == 0 {
-			item.pid = 0
 			continue
 		}
 		if !ids[item.pid] || time.Since(item.checked) > 30*time.Second {
 			if item.pid == 0 && item.modified == info.ModTime() && time.Since(item.checked) < 10*time.Second {
 				continue
 			}
-			item.pid = owner(file, ids)
+			item.pid = 0
+			if len(ids) != 0 {
+				item.pid = owner(file, ids)
+			}
 			item.checked = time.Now()
 			item.modified = info.ModTime()
 		}
-		if item.pid != 0 && item.update(file) {
-			list = append(list, applyHook(item.session))
+		if item.pid == 0 {
+			if time.Since(info.ModTime()) >= time.Duration(c.IdleSeconds)*time.Second {
+				delete(p, file)
+			}
+		} else if item.update(file) {
+			s := applyHook(item.session)
+			s.profile = item.root
+			list = append(list, s)
 		}
 	}
 	return list

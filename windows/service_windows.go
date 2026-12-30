@@ -125,7 +125,8 @@ type service struct {
 	cfg                                config
 	files                              pool
 	conn                               *client
-	cwd, id                            string
+	cwd, diagnostic                    string
+	profiles                           int
 	meta                               metadata
 	nextGit, nextSend, retry, previous time.Time
 	backoff                            time.Duration
@@ -142,7 +143,6 @@ func (s *service) clear() {
 		s.conn.Close()
 		s.conn = nil
 	}
-	s.id = ""
 }
 func (s *service) failed() {
 	if s.conn != nil {
@@ -163,14 +163,33 @@ func (s *service) tick() {
 		s.nextSend = time.Time{}
 	}
 	s.previous = now
-	current, ok := selectSession(s.files.sessions(s.cfg), s.cfg, now)
-	if !ok || blocked(current, metadata{Root: current.Cwd}, s.cfg) {
+	ids := processes()
+	list := s.files.sessions(s.cfg, ids)
+	current, ok := selectSession(list, s.cfg, now)
+	status := "Discord unavailable or request rejected. Retrying."
+	defer func() {
+		counts := make([]int, s.profiles)
+		for _, session := range list {
+			counts[session.profile]++
+		}
+		selected := 0
+		if ok {
+			selected = current.profile + 1
+		}
+		report := fmt.Sprintf("Codex processes: %d\r\nTracked files: %d\r\nDetected sessions: %d\r\nSessions by profile: %v\r\nSelected profile: %d\r\nStatus: %s\r\n", len(ids), len(s.files), len(list), counts, selected, status)
+		if report != s.diagnostic && os.WriteFile(filepath.Join(folder, "diagnostic.txt"), []byte(report), 0600) == nil {
+			s.diagnostic = report
+		}
+	}()
+	if !ok {
+		status = "No recent local session. Start a Codex task."
 		s.clear()
 		return
 	}
-	if s.id != current.ID {
+	if blocked(current, metadata{Root: current.Cwd}, s.cfg) {
+		status = "Hidden by blacklist."
 		s.clear()
-		s.id = current.ID
+		return
 	}
 	if now.Before(s.retry) {
 		return
@@ -194,6 +213,7 @@ func (s *service) tick() {
 		s.nextGit = now.Add(15 * time.Second)
 	}
 	if blocked(current, s.meta, s.cfg) {
+		status = "Hidden by blacklist."
 		s.clear()
 		return
 	}
@@ -219,21 +239,24 @@ func (s *service) tick() {
 	a := presence(current, s.meta, s.cfg, confirmed)
 	data, _ := json.Marshal(a)
 	if bytes.Equal(s.conn.last, data) {
+		status = "Discord acknowledged SET_ACTIVITY"
 		return
 	}
-	if bytes.Contains(s.conn.last, []byte(`"buttons"`)) && confirmed == "" {
+	if bytes.Contains(s.conn.last, []byte(`"buttons"`)) && (confirmed == "" || !bytes.Contains(s.conn.last, []byte("https://github.com/"+confirmed+`"`))) {
 		if s.conn.publish(nil) != nil {
 			s.failed()
 			return
 		}
 	}
 	if time.Now().Before(s.nextSend) {
+		status = "Waiting for update interval."
 		return
 	}
 	if s.conn.publish(a) != nil {
 		s.failed()
 		return
 	}
+	status = "Discord acknowledged SET_ACTIVITY"
 	if s.cfg.LogLevel == "debug" {
 		logLine("Discord acknowledged SET_ACTIVITY.")
 	}
@@ -241,18 +264,20 @@ func (s *service) tick() {
 	s.backoff = 0
 }
 func serve(c config, stop <-chan struct{}) {
-	dir := filepath.Join(home(), "sessions")
-	if !localPath(dir) {
+	dirs := sessionDirs(c)
+	if !localPath(dirs[0]) {
 		logLine("Use a local CODEX_HOME.")
 		return
 	}
-	s := service{cfg: c, files: pool{}, results: make(chan cached, 1)}
+	s := service{cfg: c, files: pool{}, profiles: len(dirs), results: make(chan cached, 1)}
 	defer s.clear()
 	if c.LogLevel != "error" {
 		logLine("Started.")
 	}
-	changed := make(chan string, 256)
-	go watch(dir, changed)
+	changed := make(chan change, 256)
+	for i, dir := range dirs {
+		go watch(dir, i, changed)
+	}
 	timer := time.NewTicker(5 * time.Second)
 	defer timer.Stop()
 	var debounce <-chan time.Time
@@ -270,11 +295,11 @@ func serve(c config, stop <-chan struct{}) {
 			s.cache[result.name] = result
 			s.checking = ""
 			s.tick()
-		case file := <-changed:
-			if file == "" {
-				s.files.scan(dir, time.Duration(c.IdleSeconds)*time.Second)
+		case event := <-changed:
+			if event.file == "" {
+				s.files.scan(dirs[event.profile], event.profile, time.Duration(c.IdleSeconds)*time.Second, processes())
 			} else {
-				s.files.add(file)
+				s.files.add(event.file, event.profile)
 			}
 			if debounce == nil {
 				debounce = time.After(500 * time.Millisecond)
