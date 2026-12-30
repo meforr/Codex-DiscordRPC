@@ -15,6 +15,34 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestDesktopIdle(t *testing.T) {
+	if !desktopImage(`C:\Program Files\WindowsApps\OpenAI.Codex_26.12_x64__example\app\ChatGPT.exe`) ||
+		desktopImage(`C:\Program Files\WindowsApps\OpenAI.ChatGPT_26.12_x64__example\app\ChatGPT.exe`) {
+		t.Fatal("package detection")
+	}
+	c := example(t)
+	now := time.Now()
+	if _, ok := selectActivity(nil, c, now, true); ok {
+		t.Fatal("fallback must be opt-in")
+	}
+	c.ShowWhenOpen = true
+	list := []session{{ID: "active", Last: now, Cwd: `C:\private`, Model: "old", State: working, profile: 1}}
+	if s, ok := selectActivity(list, c, now, true); !ok || s.ID != "active" {
+		t.Fatal("active session must take priority")
+	}
+	later := now.Add(time.Duration(c.IdleSeconds) * time.Second)
+	if _, ok := selectActivity(list, c, later, false); ok {
+		t.Fatal("clear status after exit")
+	}
+	for _, sessions := range [][]session{nil, list} {
+		s, ok := selectActivity(sessions, c, later, true)
+		a := presence(s, metadata{}, c, "")
+		if !ok || s.profile != -1 || a["details"] != "Idle" || a["assets"] == nil || len(a) != 2 {
+			t.Fatalf("unexpected desktop idle activity: %v", a)
+		}
+	}
+}
+
 func TestSessionDirs(t *testing.T) {
 	t.Setenv("CODEX_HOME", `C:\from-launcher`)
 	c := example(t)

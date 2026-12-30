@@ -38,6 +38,8 @@ By default the service uses `CODEX_HOME` or `%USERPROFILE%\.codex`. To monitor m
 
 A nonempty `codexHomes` list overrides `CODEX_HOME` for the Windows service. Include every profile you want to share. Use absolute local paths to the directories containing `sessions`. The same display and blacklist settings apply to all profiles. With `activeFirst`, a running task takes priority over an idle one. The latest recognized event breaks ties, regardless of window focus. One Discord card shows the selection.
 
+Set `"showWhenOpen": true` to keep a generic Idle card while the packaged Codex desktop app is running, even before your first task or after `idleSeconds` expires. This includes minimized and background instances. The fallback omits project, branch, model and session timestamps. It is disabled by default. A selected blacklisted session still clears the card.
+
 The monitor watches each sessions directory recursively and uses Windows Restart Manager to confirm that a Codex process has the rollout open. Windows can delay file notifications and file timestamps. Session expiry is based on events inside the rollout. Process exit is checked every five seconds and open file ownership is rechecked every 30 seconds. WSL, remote containers, network drives, cloud-only tasks and ephemeral sessions are outside this build.
 
 While running, `%LOCALAPPDATA%\CodexRPC\diagnostic.txt` shows session counts in profile order, including open idle sessions. The selected profile is numbered from 1, with 0 indicating no recent session. Duplicate paths count once. The report omits project names and chat contents.

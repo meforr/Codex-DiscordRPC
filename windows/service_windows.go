@@ -153,6 +153,14 @@ func (s *service) failed() {
 	s.retry = time.Now().Add(s.backoff)
 	logLine("Discord unavailable or request rejected. Retrying.")
 }
+func selectActivity(list []session, cfg config, now time.Time, desktop bool) (session, bool) {
+	current, ok := selectSession(list, cfg, now)
+	if !ok && cfg.ShowWhenOpen && desktop {
+		return session{State: idle, Desktop: true, profile: -1}, true
+	}
+	return current, ok
+}
+
 func (s *service) tick() {
 	now := time.Now()
 	if now.Sub(s.previous) > 30*time.Second || now.Before(s.previous) {
@@ -163,9 +171,9 @@ func (s *service) tick() {
 		s.nextSend = time.Time{}
 	}
 	s.previous = now
-	ids := processes()
+	ids, desktop := discover(s.cfg.ShowWhenOpen)
 	list := s.files.sessions(s.cfg, ids)
-	current, ok := selectSession(list, s.cfg, now)
+	current, ok := selectActivity(list, s.cfg, now, desktop)
 	status := "Discord unavailable or request rejected. Retrying."
 	defer func() {
 		counts := make([]int, s.profiles)
@@ -176,7 +184,7 @@ func (s *service) tick() {
 		if ok {
 			selected = current.profile + 1
 		}
-		report := fmt.Sprintf("Codex processes: %d\r\nTracked files: %d\r\nDetected sessions: %d\r\nSessions by profile: %v\r\nSelected profile: %d\r\nStatus: %s\r\n", len(ids), len(s.files), len(list), counts, selected, status)
+		report := fmt.Sprintf("Codex processes: %d\r\nTracked files: %d\r\nDetected sessions: %d\r\nSessions by profile: %v\r\nSelected profile: %d\r\nDesktop idle fallback: %t\r\nStatus: %s\r\n", len(ids), len(s.files), len(list), counts, selected, ok && selected == 0, status)
 		if report != s.diagnostic && os.WriteFile(filepath.Join(folder, "diagnostic.txt"), []byte(report), 0600) == nil {
 			s.diagnostic = report
 		}
@@ -207,7 +215,9 @@ func (s *service) tick() {
 		}
 		s.conn = conn
 	}
-	if s.cwd != current.Cwd || !now.Before(s.nextGit) {
+	if current.Cwd == "" {
+		s.cwd, s.meta = "", metadata{}
+	} else if s.cwd != current.Cwd || !now.Before(s.nextGit) {
 		s.cwd = current.Cwd
 		s.meta = git(s.cwd)
 		s.nextGit = now.Add(15 * time.Second)

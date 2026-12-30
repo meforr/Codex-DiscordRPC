@@ -31,6 +31,7 @@ type config struct {
 	UpdateSeconds, IdleSeconds int
 	Strategy, LogLevel         string
 	GithubButton               bool
+	ShowWhenOpen               bool `json:"showWhenOpen,omitempty"`
 }
 
 func decodeConfig(data []byte) (config, bool) {
@@ -123,7 +124,7 @@ func presence(s session, g metadata, c config, confirmed string) map[string]any 
 	if c.Show.Activity {
 		title = s.State
 	}
-	if c.Show.Project {
+	if c.Show.Project && g.Root != "" {
 		project = safe(path.Base(clean(g.Root)))
 	}
 	if title != "" && project != "" {

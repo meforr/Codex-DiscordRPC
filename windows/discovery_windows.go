@@ -13,6 +13,14 @@ import (
 )
 
 func ownProcess(pid uint32) (string, bool) {
+	path, ok := ownProcessPath(pid)
+	if !ok {
+		return "", false
+	}
+	return filepath.Base(path), true
+}
+
+func ownProcessPath(pid uint32) (string, bool) {
 	h, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if e != nil {
 		return "", false
@@ -36,27 +44,43 @@ func ownProcess(pid uint32) (string, bool) {
 	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
 		return "", false
 	}
-	return strings.ToLower(filepath.Base(windows.UTF16ToString(buf[:n]))), true
+	return strings.ToLower(windows.UTF16ToString(buf[:n])), true
 }
 
 func processes() map[uint32]bool {
+	ids, _ := discover(false)
+	return ids
+}
+
+func desktopImage(path string) bool {
+	dir := filepath.Dir(strings.ToLower(path))
+	return strings.EqualFold(filepath.Base(path), "chatgpt.exe") &&
+		filepath.Base(dir) == "app" && strings.HasPrefix(filepath.Base(filepath.Dir(dir)), "openai.codex_")
+}
+
+func discover(checkDesktop bool) (map[uint32]bool, bool) {
 	ids := map[uint32]bool{}
+	desktop := false
 	snap, e := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if e != nil {
-		return ids
+		return ids, false
 	}
 	defer windows.CloseHandle(snap)
 	var p windows.ProcessEntry32
 	p.Size = uint32(unsafe.Sizeof(p))
 	for e = windows.Process32First(snap, &p); e == nil; e = windows.Process32Next(snap, &p) {
 		name := strings.ToLower(windows.UTF16ToString(p.ExeFile[:]))
+		if checkDesktop && !desktop && name == "chatgpt.exe" {
+			path, ok := ownProcessPath(p.ProcessID)
+			desktop = ok && desktopImage(path)
+		}
 		if name == "codex.exe" || strings.HasPrefix(name, "codex-") && strings.HasSuffix(name, "-windows-msvc.exe") {
 			if real, ok := ownProcess(p.ProcessID); ok && real == name {
 				ids[p.ProcessID] = true
 			}
 		}
 	}
-	return ids
+	return ids, desktop
 }
 
 // Restart Manager is used exclusively to list processes holding a rollout.
