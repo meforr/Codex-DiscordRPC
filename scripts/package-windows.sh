@@ -9,6 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 pkg="$tmp/Codex-RPC"
 mkdir "$pkg"
 cp LICENSE windows/README.md "$pkg/"
+printf '%s\r\n' '@echo off' 'start "" /wait "%~dp0codex-rpc.exe" doctor' > "$pkg/Check.cmd"
 python3 - "$pkg/config.json" "${1:-}" <<'PY'
 import json, re, sys
 with open('config.example.json') as source:

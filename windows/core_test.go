@@ -182,3 +182,11 @@ func TestProtocol(t *testing.T) {
 		t.Fatal("disconnect")
 	}
 }
+
+func TestLiveWriter(t *testing.T) {
+	now := time.Now()
+	ids := map[uint32]bool{5: true}
+	if !liveWriter(ids, ids, now.Add(time.Minute), now) || liveWriter(ids, ids, now, now) || liveWriter(ids, map[uint32]bool{6: true}, now.Add(time.Minute), now) || liveWriter(nil, ids, now.Add(time.Minute), now) {
+		t.Fatal("stale writer")
+	}
+}

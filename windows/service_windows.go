@@ -121,7 +121,13 @@ type cached struct {
 	ok      bool
 	expires time.Time
 }
+
+var diagnostic = filepath.Join(folder, "diagnostic.txt")
+
 type service struct {
+	phase   string
+	summary string
+
 	cfg                                config
 	files                              pool
 	conn                               *client
@@ -134,6 +140,12 @@ type service struct {
 	results                            chan cached
 }
 
+func (s *service) report() {
+	text := s.summary + "\nStatus: " + s.phase
+	if old, _ := os.ReadFile(diagnostic); string(old) != text {
+		os.WriteFile(diagnostic, []byte(text), 0600)
+	}
+}
 func (s *service) clear() {
 	if s.conn != nil {
 		if s.conn.last != nil {
@@ -163,8 +175,21 @@ func (s *service) tick() {
 		s.nextSend = time.Time{}
 	}
 	s.previous = now
-	current, ok := selectSession(s.files.sessions(s.cfg), s.cfg, now)
-	if !ok || blocked(current, metadata{Root: current.Cwd}, s.cfg) {
+	ids := processes()
+	list := s.files.sessions(s.cfg, ids)
+	s.summary = fmt.Sprintf("Codex processes: %d\nTracked files: %d\nDetected sessions: %d", len(ids), len(s.files), len(list))
+	defer s.report()
+	current, ok := selectSession(list, s.cfg, now)
+	if !ok {
+		s.phase = "No recent local session. Start a Codex task."
+		if _, e := os.Stat(filepath.Join(home(), "sessions")); e != nil {
+			s.phase = "Sessions directory unavailable"
+		}
+		s.clear()
+		return
+	}
+	if blocked(current, metadata{Root: current.Cwd}, s.cfg) {
+		s.phase = "Project blocked"
 		s.clear()
 		return
 	}
@@ -178,15 +203,18 @@ func (s *service) tick() {
 	if s.conn == nil {
 		pipe := dial()
 		if pipe == nil {
+			s.phase = "Discord desktop pipe unavailable"
 			s.failed()
 			return
 		}
+		s.phase = "Discord handshake failed"
 		conn, e := connect(pipe, s.cfg.ApplicationID)
 		if e != nil {
 			s.failed()
 			return
 		}
 		s.conn = conn
+		s.phase = "Connected to Discord"
 	}
 	if s.cwd != current.Cwd || !now.Before(s.nextGit) {
 		s.cwd = current.Cwd
@@ -194,6 +222,7 @@ func (s *service) tick() {
 		s.nextGit = now.Add(15 * time.Second)
 	}
 	if blocked(current, s.meta, s.cfg) {
+		s.phase = "Project blocked"
 		s.clear()
 		return
 	}
@@ -231,9 +260,11 @@ func (s *service) tick() {
 		return
 	}
 	if s.conn.publish(a) != nil {
+		s.phase = "Discord did not acknowledge SET_ACTIVITY"
 		s.failed()
 		return
 	}
+	s.phase = "Discord acknowledged SET_ACTIVITY"
 	if s.cfg.LogLevel == "debug" {
 		logLine("Discord acknowledged SET_ACTIVITY.")
 	}
@@ -253,6 +284,7 @@ func serve(c config, stop <-chan struct{}) {
 	}
 	changed := make(chan string, 256)
 	go watch(dir, changed)
+	s.tick()
 	timer := time.NewTicker(5 * time.Second)
 	defer timer.Stop()
 	var debounce <-chan time.Time
@@ -265,6 +297,8 @@ func serve(c config, stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-lost:
+			s.phase = "Discord disconnected"
+			s.report()
 			s.failed()
 		case result := <-s.results:
 			s.cache[result.name] = result
@@ -274,7 +308,10 @@ func serve(c config, stop <-chan struct{}) {
 			if file == "" {
 				s.files.scan(dir, time.Duration(c.IdleSeconds)*time.Second)
 			} else {
-				s.files.add(file)
+				if s.files[file] == nil {
+					s.files.add(file)
+					s.files[file].size = 0
+				}
 			}
 			if debounce == nil {
 				debounce = time.After(500 * time.Millisecond)

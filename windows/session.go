@@ -221,3 +221,15 @@ func selectSession(list []session, c config, now time.Time) (session, bool) {
 	}
 	return best, best.ID != ""
 }
+
+func liveWriter(seen, current map[uint32]bool, until, now time.Time) bool {
+	if !now.Before(until) {
+		return false
+	}
+	for pid := range seen {
+		if current[pid] {
+			return true
+		}
+	}
+	return false
+}

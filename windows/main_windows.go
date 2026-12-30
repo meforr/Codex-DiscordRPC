@@ -165,14 +165,15 @@ func main() {
 		go func() { windows.WaitForSingleObject(h, windows.INFINITE); close(done) }()
 		serve(c, done)
 	case "doctor", "status":
-		if command == "doctor" {
-			pipe := dial()
-			if pipe != nil {
-				pipe.Close()
+		active := running()
+		result = fmt.Sprintf("Config valid: %t\nRunning: %t", valid, active)
+		if command == "doctor" && active {
+			if data, e := os.ReadFile(diagnostic); e == nil {
+				result += "\n" + string(data)
+			} else {
+				result += "\nStarting. Check again in 10 seconds."
 			}
-			result = fmt.Sprintf("Config valid: %t\nCodex processes: %d\nDiscord IPC reachable: %t\n", valid, len(processes()), pipe != nil)
 		}
-		result += fmt.Sprintf("Running: %t\nSettings: %s", running(), settings)
 	case "start", "restart":
 		if !valid {
 			result = "Check " + settings

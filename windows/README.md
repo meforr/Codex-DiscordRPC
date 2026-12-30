@@ -13,7 +13,7 @@ The installer copies the program and settings to `%LOCALAPPDATA%\CodexRPC`, regi
 
 ## Manage
 
-Double-click the installed executable for diagnostics. To edit settings or restart after editing, run these commands in PowerShell.
+Run Check.cmd from the extracted ZIP during a local Codex task. The dialog shows the running service’s session counts and last Discord acknowledgement without project names or paths. To edit settings or restart after editing, run these commands in PowerShell.
 
 ```powershell
 $rpc = "$env:LOCALAPPDATA\CodexRPC\codex-rpc.exe"
@@ -27,11 +27,11 @@ Other commands include `start`, `stop`, `status`, and `logs`. The GUI executable
 
 ## Session visibility
 
-Only local drive paths under the current user's Codex home are supported. Set `CODEX_HOME` as a user environment variable before signing in if needed. WSL, remote containers, network drives, cloud-only tasks and ephemeral sessions are outside this build. The monitor watches the sessions directory recursively and uses Windows Restart Manager to confirm that a Codex process has the rollout open. Windows can delay file notifications. Process exit is checked every five seconds and open file ownership is rechecked every 30 seconds.
+Only local drive paths under the current user's Codex home are supported. Set `CODEX_HOME` as a user environment variable before signing in if needed. WSL, remote containers, network drives, cloud-only tasks and ephemeral sessions are outside this build. The monitor watches the sessions directory recursively and uses Windows Restart Manager to confirm that a Codex process has the rollout open. When Windows cannot identify the owner, the monitor also accepts fresh events in a growing transcript for up to 60 seconds while a previously observed Codex process is still running. Process exit is checked every five seconds and open file ownership is rechecked every 30 seconds.
 
 For Waiting for approval, the optional hook command is `"%LOCALAPPDATA%\CodexRPC\codex-rpc.exe" hook` in cmd.exe. Use the equivalent absolute path in your Codex hook configuration and escape backslashes in JSON. Installation does not change Codex files.
 
-If the card is missing, check Discord activity sharing, run `doctor` and check `logs`. Set `logLevel` to `debug` and restart to record successful Discord acknowledgements. A reachable pipe alone cannot verify an Application ID.
+If the card is missing, check Discord activity sharing, run `doctor` and check `logs`. Set `logLevel` to `debug` and restart to record successful Discord acknowledgements. An acknowledgement confirms local Discord acceptance. Profile visibility also depends on Discord settings.
 
 ## Build from the repository
 
