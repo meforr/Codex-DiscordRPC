@@ -22,6 +22,7 @@ const (
 
 type session struct {
 	ID, Cwd, Model, Effort, State string
+	profile                       int
 	Desktop                       bool
 	Start, Last                   time.Time
 }

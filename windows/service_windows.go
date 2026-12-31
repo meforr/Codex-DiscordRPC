@@ -131,7 +131,8 @@ type service struct {
 	cfg                                config
 	files                              pool
 	conn                               *client
-	cwd, id                            string
+	cwd, diagnostic                    string
+	profiles                           int
 	meta                               metadata
 	nextGit, nextSend, retry, previous time.Time
 	backoff                            time.Duration
@@ -154,7 +155,6 @@ func (s *service) clear() {
 		s.conn.Close()
 		s.conn = nil
 	}
-	s.id = ""
 }
 func (s *service) failed() {
 	if s.conn != nil {
@@ -165,6 +165,14 @@ func (s *service) failed() {
 	s.retry = time.Now().Add(s.backoff)
 	logLine("Discord unavailable or request rejected. Retrying.")
 }
+func selectActivity(list []session, cfg config, now time.Time, desktop bool) (session, bool) {
+	current, ok := selectSession(list, cfg, now)
+	if !ok && cfg.ShowWhenOpen && desktop {
+		return session{State: idle, Desktop: true, profile: -1}, true
+	}
+	return current, ok
+}
+
 func (s *service) tick() {
 	now := time.Now()
 	if now.Sub(s.previous) > 30*time.Second || now.Before(s.previous) {
@@ -193,9 +201,10 @@ func (s *service) tick() {
 		s.clear()
 		return
 	}
-	if s.id != current.ID {
+	if blocked(current, metadata{Root: current.Cwd}, s.cfg) {
+		status = "Hidden by blacklist."
 		s.clear()
-		s.id = current.ID
+		return
 	}
 	if now.Before(s.retry) {
 		return
@@ -216,7 +225,9 @@ func (s *service) tick() {
 		s.conn = conn
 		s.phase = "Connected to Discord"
 	}
-	if s.cwd != current.Cwd || !now.Before(s.nextGit) {
+	if current.Cwd == "" {
+		s.cwd, s.meta = "", metadata{}
+	} else if s.cwd != current.Cwd || !now.Before(s.nextGit) {
 		s.cwd = current.Cwd
 		s.meta = git(s.cwd)
 		s.nextGit = now.Add(15 * time.Second)
@@ -248,15 +259,17 @@ func (s *service) tick() {
 	a := presence(current, s.meta, s.cfg, confirmed)
 	data, _ := json.Marshal(a)
 	if bytes.Equal(s.conn.last, data) {
+		status = "Discord acknowledged SET_ACTIVITY"
 		return
 	}
-	if bytes.Contains(s.conn.last, []byte(`"buttons"`)) && confirmed == "" {
+	if bytes.Contains(s.conn.last, []byte(`"buttons"`)) && (confirmed == "" || !bytes.Contains(s.conn.last, []byte("https://github.com/"+confirmed+`"`))) {
 		if s.conn.publish(nil) != nil {
 			s.failed()
 			return
 		}
 	}
 	if time.Now().Before(s.nextSend) {
+		status = "Waiting for update interval."
 		return
 	}
 	if s.conn.publish(a) != nil {
@@ -272,12 +285,12 @@ func (s *service) tick() {
 	s.backoff = 0
 }
 func serve(c config, stop <-chan struct{}) {
-	dir := filepath.Join(home(), "sessions")
-	if !localPath(dir) {
+	dirs := sessionDirs(c)
+	if !localPath(dirs[0]) {
 		logLine("Use a local CODEX_HOME.")
 		return
 	}
-	s := service{cfg: c, files: pool{}, results: make(chan cached, 1)}
+	s := service{cfg: c, files: pool{}, profiles: len(dirs), results: make(chan cached, 1)}
 	defer s.clear()
 	if c.LogLevel != "error" {
 		logLine("Started.")
@@ -304,9 +317,9 @@ func serve(c config, stop <-chan struct{}) {
 			s.cache[result.name] = result
 			s.checking = ""
 			s.tick()
-		case file := <-changed:
-			if file == "" {
-				s.files.scan(dir, time.Duration(c.IdleSeconds)*time.Second)
+		case event := <-changed:
+			if event.file == "" {
+				s.files.scan(dirs[event.profile], event.profile, time.Duration(c.IdleSeconds)*time.Second, processes())
 			} else {
 				if s.files[file] == nil {
 					s.files.add(file)

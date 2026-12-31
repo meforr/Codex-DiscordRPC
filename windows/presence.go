@@ -24,12 +24,14 @@ var (
 
 type fields struct{ Project, Model, Effort, Branch, Elapsed, Logo, Activity bool }
 type config struct {
-	ApplicationID              string `json:"applicationID"`
+	ApplicationID              string   `json:"applicationID"`
+	CodexHomes                 []string `json:"codexHomes,omitempty"`
 	Show                       fields
 	Blacklist                  []string
 	UpdateSeconds, IdleSeconds int
 	Strategy, LogLevel         string
 	GithubButton               bool
+	ShowWhenOpen               bool `json:"showWhenOpen,omitempty"`
 }
 
 func decodeConfig(data []byte) (config, bool) {
@@ -50,6 +52,11 @@ func decodeConfig(data []byte) (config, bool) {
 	}
 	for _, k := range c.Blacklist {
 		if strings.TrimSpace(k) == "" {
+			return c, false
+		}
+	}
+	for _, h := range c.CodexHomes {
+		if !localPath(h) {
 			return c, false
 		}
 	}
@@ -117,7 +124,7 @@ func presence(s session, g metadata, c config, confirmed string) map[string]any 
 	if c.Show.Activity {
 		title = s.State
 	}
-	if c.Show.Project {
+	if c.Show.Project && g.Root != "" {
 		project = safe(path.Base(clean(g.Root)))
 	}
 	if title != "" && project != "" {
