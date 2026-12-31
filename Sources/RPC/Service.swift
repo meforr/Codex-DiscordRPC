@@ -6,6 +6,7 @@ final class Monitor {
   private var tails = [String: Tail]()
   private var lastScan = Date.distantPast
   private(set) var discovery = Discovery()
+  private(set) var desktopWriters = Set<pid_t>()
   var notify: () -> Void = {}
   func refresh() -> [Session] {
     // Bursts of writes only require reading the tails, not another process table walk.
@@ -25,6 +26,7 @@ final class Monitor {
       processes[pid] = source
       source.resume()
     }
+    desktopWriters.formIntersection(discovery.pids)
     let paths = Set(discovery.writers.keys)
     let watched = paths.union([Discovery.home + "/thread-writer-locks", Paths.folder.path])
     for path in files.keys where !watched.contains(path) {
@@ -52,6 +54,9 @@ final class Monitor {
       tails[path] = tail
       do {
         try tail.update(path)
+        if tail.parser.session?.desktop == true, let pid = discovery.writers[path] {
+          desktopWriters.insert(pid)
+        }
         return tail.parser.session.map(Hook.apply)
       } catch { return nil }
     }
@@ -75,7 +80,6 @@ final class Service {
   private var delay = 5.0
   private var nextUpdate = Date.distantPast
   private var previous = Date()
-  private var selected: String?
   private var updating = false
   init(_ config: Config, sockets: [String] = Discord.sockets, sessions: (() -> [Session])? = nil) {
     socketPaths = sockets
@@ -172,7 +176,6 @@ final class Service {
       discord.disconnect()
       log.write("Presence cleared.")
     }
-    selected = nil
   }
   func tick() {
     guard !sleeping, !updating else { return }
@@ -181,27 +184,30 @@ final class Service {
     let now = Date()
     if now.timeIntervalSince(previous) > 30 || now < previous { reset() }
     previous = now
-    guard let s = Session.select(sessionSource?() ?? monitor.refresh(), config: config, now: now)
-    else {
-      clear()
-      return
-    }
-    if Privacy.blocked(Git(root: s.cwd), cwd: s.cwd, config: config) {
-      clear()
-      return
-    }
-    if selected != s.id && discord.sent != nil { clear() }
-    selected = s.id
-    guard now >= retry else { return }
-    do {
-      try discord.check()
+    let session = Session.select(sessionSource?() ?? monitor.refresh(), config: config, now: now)
+    var metadata: Git?
+    if let s = session {
+      if Privacy.blocked(Git(root: s.cwd), cwd: s.cwd, config: config) {
+        clear()
+        return
+      }
       if gitCache?.0 != s.cwd || (gitCache?.1 ?? .distantPast) <= now {
-        gitCache = (s.cwd, now.addingTimeInterval(15), Git.read(s.cwd))
+        gitCache = (s.cwd, now.addingTimeInterval(s.state == .idle ? 60 : 15), Git.read(s.cwd))
       }
       guard let git = gitCache?.2, !Privacy.blocked(git, cwd: s.cwd, config: config) else {
         clear()
         return
       }
+      metadata = git
+    } else if config.showWhenOpen == false || !config.blacklist.isEmpty
+      || monitor.desktopWriters.isEmpty
+    {
+      clear()
+      return
+    }
+    guard now >= retry else { return }
+    do {
+      try discord.check()
       guard !sleeping else { return }
       if !discord.connected {
         try discord.connect(config.applicationID, paths: socketPaths)
@@ -210,19 +216,31 @@ final class Service {
       }
       guard discord.ready else { return }
       if discord.acknowledged { delay = 5 }
-      var confirmed: String?
-      if config.githubButton, config.show.project, Privacy.safe(git.project) != nil,
-        let slug = git.slug,
-        visibility.confirmed(slug, now: now, refresh: { [weak self] in self?.schedule() })
-      {
-        confirmed = slug
+      var presence = Presence()
+      if let s = session, let git = metadata {
+        var confirmed: String?
+        if config.githubButton, config.show.project, Privacy.safe(git.project) != nil,
+          let slug = git.slug,
+          visibility.confirmed(slug, now: now, refresh: { [weak self] in self?.schedule() })
+        {
+          confirmed = slug
+        }
+        guard let activity = Presence.build(s, git: git, config: config, confirmedSlug: confirmed)
+        else {
+          clear()
+          return
+        }
+        presence = activity
+      } else {
+        // The desktop writer is alive but released its transcript. Drop project metadata.
+        if config.show.activity { presence.details = Activity.idle.rawValue }
+        if config.show.logo {
+          presence.assets = Presence.Assets(largeImage: "codex", largeText: "Codex")
+        }
       }
-      guard let presence = Presence.build(s, git: git, config: config, confirmedSlug: confirmed)
-      else {
-        clear()
-        return
+      if discord.sent?.buttons != nil && discord.sent?.buttons != presence.buttons {
+        try discord.publish(nil)
       }
-      if discord.sent?.buttons != nil && presence.buttons == nil { try discord.publish(nil) }
       guard now >= nextUpdate, discord.sent != presence else { return }
       try discord.publish(presence)
       if discord.sent == presence {

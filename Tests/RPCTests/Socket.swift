@@ -86,11 +86,14 @@ func socketChecks() throws {
   service.sleep()
   try check("sleep disconnect", !service.discord.connected)
   close(peer)
-  sessions = [Session(id: "two", cwd: "/tmp", desktop: false, last: Date())]
+  sessions = [
+    Session(id: "two", cwd: "/tmp", desktop: false, last: Date().addingTimeInterval(-3600))
+  ]
   service.wake()
   peer = try connect()
   defer { close(peer) }
   try publish(peer)
+  try check("wake restores idle presence", service.discord.sent?.details == "Idle · tmp")
   sessions = []
   service.tick()
   let (_, clear) = try readPacket(peer)
