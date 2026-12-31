@@ -212,16 +212,17 @@ func watch(dir string, profile int, events chan<- change) {
 
 type candidate struct {
 	tail
-	root     int
-	pid      uint32
-	checked  time.Time
-	modified time.Time
+	pid       uint32
+	checked   time.Time
+	liveUntil time.Time
+	size      int64
+	livePIDs  map[uint32]bool
 }
 type pool map[string]*candidate
 
 func (p pool) add(name string, profile int) {
 	if p[name] == nil {
-		p[name] = &candidate{root: profile}
+		p[name] = &candidate{size: -1}
 	}
 }
 
@@ -258,8 +259,8 @@ func openByCodex(path string, ids map[uint32]bool) bool {
 func (p pool) scan(dir string, profile int, age time.Duration, ids map[uint32]bool) {
 	filepath.WalkDir(dir, func(name string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && d.Type().IsRegular() && rollout(name) {
-			if i, e := d.Info(); e == nil && (time.Since(i.ModTime()) < age || openByCodex(name, ids)) {
-				p.add(name, profile)
+			if i, e := d.Info(); e == nil && (time.Since(i.ModTime()) < age || time.Since(i.ModTime()) < 24*time.Hour) {
+				p.add(name)
 			}
 		}
 		return nil
@@ -267,31 +268,48 @@ func (p pool) scan(dir string, profile int, age time.Duration, ids map[uint32]bo
 }
 func (p pool) sessions(c config, ids map[uint32]bool) []session {
 	var list []session
+	age := time.Duration(c.IdleSeconds) * time.Second
 	for file, item := range p {
 		info, e := os.Lstat(file)
 		if e != nil || !info.Mode().IsRegular() {
 			delete(p, file)
 			continue
 		}
-		if !ids[item.pid] || time.Since(item.checked) > 30*time.Second {
-			if item.pid == 0 && item.modified == info.ModTime() && time.Since(item.checked) < 10*time.Second {
-				continue
-			}
+		size := info.Size()
+		grew := item.size >= 0 && size > item.size
+		item.size = size
+		if len(ids) == 0 {
 			item.pid = 0
-			if len(ids) != 0 {
-				item.pid = owner(file, ids)
-			}
-			item.checked = time.Now()
-			item.modified = info.ModTime()
+			item.livePIDs = nil
+			continue
 		}
-		if item.pid == 0 {
-			if time.Since(info.ModTime()) >= time.Duration(c.IdleSeconds)*time.Second {
-				delete(p, file)
-			}
-		} else if item.update(file) {
-			s := applyHook(item.session)
-			s.profile = item.root
-			list = append(list, s)
+		if !grew && time.Since(info.ModTime()) >= age && time.Since(item.Last) >= age && item.pid == 0 {
+			continue
+		}
+		if item.pid != 0 && !ids[item.pid] {
+			item.pid = 0
+			item.livePIDs = nil
+			item.checked = time.Time{}
+		}
+		if time.Since(item.checked) > 30*time.Second {
+			item.pid = owner(file, ids)
+			item.checked = time.Now()
+		}
+		// Windows can defer last-write timestamps until a handle closes.
+		// Only fall back to fresh, growing transcripts observed with Codex running.
+		if item.pid == 0 && !grew && !liveWriter(item.livePIDs, ids, item.liveUntil, time.Now()) {
+			continue
+		}
+		previous := item.Last
+		if !item.update(file) {
+			continue
+		}
+		if grew && item.Last.After(previous) && time.Since(item.Last) < 15*time.Second {
+			item.livePIDs = ids
+			item.liveUntil = time.Now().Add(min(age, 60*time.Second))
+		}
+		if item.pid != 0 || liveWriter(item.livePIDs, ids, item.liveUntil, time.Now()) {
+			list = append(list, applyHook(item.session))
 		}
 	}
 	return list
