@@ -117,9 +117,15 @@ func checks() throws {
       "selection " + strategy.rawValue,
       Session.select([cli, s], config: config, now: cli.last)?.id == expected)
   }
+  let inactive = Session.select([s], config: config, now: s.last.addingTimeInterval(86400))
+  try check(
+    "open session survives long idle",
+    inactive?.state == .idle && inactive?.start == s.start && inactive?.cwd == s.cwd)
+  config.showWhenOpen = false
   try check(
     "timeout after wake",
     Session.select([cli, s], config: config, now: s.last.addingTimeInterval(500)) == nil)
+  config.showWhenOpen = true
   try check("closed sessions", Session.select([], config: config, now: s.last) == nil)
   let git = Git(root: s.cwd, branch: "feature/demo", slug: "org/Example")
   let presence = Presence.build(s, git: git, config: config, confirmedSlug: nil)!

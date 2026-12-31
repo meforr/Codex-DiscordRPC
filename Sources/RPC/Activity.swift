@@ -29,12 +29,19 @@ struct Session {
       case .cliFirst: return s.desktop ? 0 : 1
       }
     }
-    return sessions.filter {
+    let recent = sessions.filter {
       now.timeIntervalSince($0.last) < Double(config.idleSeconds)
         && $0.last <= now.addingTimeInterval(5)
     }.max {
       (rank($0), $0.last, $0.id) < (rank($1), $1.last, $1.id)
     }
+    if let recent { return recent }
+    guard config.showWhenOpen != false,
+      var last = sessions.filter({ $0.last <= now }).max(by: { ($0.last, $0.id) < ($1.last, $1.id) }
+      )
+    else { return nil }
+    last.state = .idle
+    return last
   }
 }
 

@@ -33,6 +33,7 @@ struct Config: Codable {
   var blacklist = [String]()
   var updateSeconds = 5
   var idleSeconds = 300
+  var showWhenOpen: Bool? = true
   var strategy = Strategy.activeFirst
   var githubButton = false
   var logLevel = Level.info
