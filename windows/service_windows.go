@@ -165,14 +165,6 @@ func (s *service) failed() {
 	s.retry = time.Now().Add(s.backoff)
 	logLine("Discord unavailable or request rejected. Retrying.")
 }
-func selectActivity(list []session, cfg config, now time.Time, desktop bool) (session, bool) {
-	current, ok := selectSession(list, cfg, now)
-	if !ok && cfg.ShowWhenOpen && desktop {
-		return session{State: idle, Desktop: true, profile: -1}, true
-	}
-	return current, ok
-}
-
 func (s *service) tick() {
 	now := time.Now()
 	if now.Sub(s.previous) > 30*time.Second || now.Before(s.previous) {

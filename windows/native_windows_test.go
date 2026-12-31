@@ -22,8 +22,9 @@ func TestDesktopIdle(t *testing.T) {
 	}
 	c := example(t)
 	now := time.Now()
+	c.ShowWhenOpen = false
 	if _, ok := selectActivity(nil, c, now, true); ok {
-		t.Fatal("fallback must be opt-in")
+		t.Fatal("disabled fallback")
 	}
 	c.ShowWhenOpen = true
 	list := []session{{ID: "active", Last: now, Cwd: `C:\private`, Model: "old", State: working, profile: 1}}
@@ -31,15 +32,13 @@ func TestDesktopIdle(t *testing.T) {
 		t.Fatal("active session must take priority")
 	}
 	later := now.Add(time.Duration(c.IdleSeconds) * time.Second)
-	if _, ok := selectActivity(list, c, later, false); ok {
+	if _, ok := selectActivity(nil, c, later, false); ok {
 		t.Fatal("clear status after exit")
 	}
-	for _, sessions := range [][]session{nil, list} {
-		s, ok := selectActivity(sessions, c, later, true)
-		a := presence(s, metadata{}, c, "")
-		if !ok || s.profile != -1 || a["details"] != "Idle" || a["assets"] == nil || len(a) != 2 {
-			t.Fatalf("unexpected desktop idle activity: %v", a)
-		}
+	s, ok := selectActivity(nil, c, later, true)
+	a := presence(s, metadata{}, c, "")
+	if !ok || s.profile != -1 || a["details"] != "Idle" || a["assets"] == nil || len(a) != 2 {
+		t.Fatalf("unexpected desktop idle activity: %v", a)
 	}
 }
 

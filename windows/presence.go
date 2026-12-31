@@ -31,11 +31,11 @@ type config struct {
 	UpdateSeconds, IdleSeconds int
 	Strategy, LogLevel         string
 	GithubButton               bool
-	ShowWhenOpen               bool `json:"showWhenOpen,omitempty"`
+	ShowWhenOpen               bool `json:"showWhenOpen"`
 }
 
 func decodeConfig(data []byte) (config, bool) {
-	var c config
+	c := config{ShowWhenOpen: true}
 	if json.Unmarshal(data, &c) != nil {
 		return c, false
 	}

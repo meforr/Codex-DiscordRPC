@@ -190,3 +190,27 @@ func TestLiveWriter(t *testing.T) {
 		t.Fatal("stale writer")
 	}
 }
+
+func TestLongIdle(t *testing.T) {
+	c := example(t)
+	now := time.Now()
+	old := session{ID: "old", Cwd: "C:/Project", State: working, Last: now.Add(-24 * time.Hour), Start: now.Add(-25 * time.Hour)}
+	s, ok := selectActivity([]session{old}, c, now, false)
+	if !ok || s.State != idle || s.Start != old.Start || s.Cwd != old.Cwd {
+		t.Fatal("lost open thread")
+	}
+	if _, ok := selectActivity(nil, c, now, false); ok {
+		t.Fatal("exit")
+	}
+	c.Blacklist = []string{"Project"}
+	if presence(s, metadata{Root: s.Cwd}, c, "") != nil {
+		t.Fatal("blacklist bypass")
+	}
+	if _, ok := selectActivity(nil, c, now, true); ok {
+		t.Fatal("unknown desktop with blacklist")
+	}
+	c.ShowWhenOpen = false
+	if _, ok := selectActivity([]session{old}, c, now, true); ok {
+		t.Fatal("timeout disabled")
+	}
+}

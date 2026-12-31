@@ -234,3 +234,24 @@ func liveWriter(seen, current map[uint32]bool, until, now time.Time) bool {
 	}
 	return false
 }
+
+// Recent turns always take priority over open, inactive threads.
+func selectActivity(list []session, c config, now time.Time, desktop bool) (session, bool) {
+	if current, ok := selectSession(list, c, now); ok || !c.ShowWhenOpen {
+		return current, ok
+	}
+	var last session
+	for _, item := range list {
+		if item.ID != "" && item.Last.After(last.Last) && !item.Last.After(now) {
+			last = item
+		}
+	}
+	if last.ID != "" {
+		last.State = idle
+		return last, true
+	}
+	if desktop && len(c.Blacklist) == 0 {
+		return session{State: idle, Desktop: true, profile: -1}, true
+	}
+	return session{}, false
+}
