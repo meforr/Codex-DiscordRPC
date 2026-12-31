@@ -131,7 +131,7 @@ type service struct {
 	cfg                                config
 	files                              pool
 	conn                               *client
-	cwd, diagnostic                    string
+	cwd                                string
 	profiles                           int
 	meta                               metadata
 	nextGit, nextSend, retry, previous time.Time
@@ -183,26 +183,26 @@ func (s *service) tick() {
 		s.nextSend = time.Time{}
 	}
 	s.previous = now
-	ids := processes()
+	ids, desktop := discover(s.cfg.ShowWhenOpen)
 	list := s.files.sessions(s.cfg, ids)
-	s.summary = fmt.Sprintf("Codex processes: %d\nTracked files: %d\nDetected sessions: %d", len(ids), len(s.files), len(list))
+	current, ok := selectActivity(list, s.cfg, now, desktop)
+	counts := make([]int, s.profiles)
+	for _, item := range list {
+		counts[item.profile]++
+	}
+	selected := 0
+	if ok {
+		selected = current.profile + 1
+	}
+	s.summary = fmt.Sprintf("Codex processes: %d\nTracked files: %d\nDetected sessions: %d\nSessions by profile: %v\nSelected profile: %d\nDesktop idle fallback: %t", len(ids), len(s.files), len(list), counts, selected, ok && selected == 0)
 	defer s.report()
-	current, ok := selectSession(list, s.cfg, now)
 	if !ok {
 		s.phase = "No recent local session. Start a Codex task."
-		if _, e := os.Stat(filepath.Join(home(), "sessions")); e != nil {
-			s.phase = "Sessions directory unavailable"
-		}
 		s.clear()
 		return
 	}
 	if blocked(current, metadata{Root: current.Cwd}, s.cfg) {
 		s.phase = "Project blocked"
-		s.clear()
-		return
-	}
-	if blocked(current, metadata{Root: current.Cwd}, s.cfg) {
-		status = "Hidden by blacklist."
 		s.clear()
 		return
 	}
@@ -259,7 +259,7 @@ func (s *service) tick() {
 	a := presence(current, s.meta, s.cfg, confirmed)
 	data, _ := json.Marshal(a)
 	if bytes.Equal(s.conn.last, data) {
-		status = "Discord acknowledged SET_ACTIVITY"
+		s.phase = "Discord acknowledged SET_ACTIVITY"
 		return
 	}
 	if bytes.Contains(s.conn.last, []byte(`"buttons"`)) && (confirmed == "" || !bytes.Contains(s.conn.last, []byte("https://github.com/"+confirmed+`"`))) {
@@ -269,7 +269,7 @@ func (s *service) tick() {
 		}
 	}
 	if time.Now().Before(s.nextSend) {
-		status = "Waiting for update interval."
+		s.phase = "Waiting for update interval."
 		return
 	}
 	if s.conn.publish(a) != nil {
@@ -295,8 +295,10 @@ func serve(c config, stop <-chan struct{}) {
 	if c.LogLevel != "error" {
 		logLine("Started.")
 	}
-	changed := make(chan string, 256)
-	go watch(dir, changed)
+	changed := make(chan change, 256)
+	for i, dir := range dirs {
+		go watch(dir, i, changed)
+	}
 	s.tick()
 	timer := time.NewTicker(5 * time.Second)
 	defer timer.Stop()
@@ -321,9 +323,9 @@ func serve(c config, stop <-chan struct{}) {
 			if event.file == "" {
 				s.files.scan(dirs[event.profile], event.profile, time.Duration(c.IdleSeconds)*time.Second, processes())
 			} else {
-				if s.files[file] == nil {
-					s.files.add(file)
-					s.files[file].size = 0
+				if s.files[event.file] == nil {
+					s.files.add(event.file, event.profile)
+					s.files[event.file].size = 0
 				}
 			}
 			if debounce == nil {

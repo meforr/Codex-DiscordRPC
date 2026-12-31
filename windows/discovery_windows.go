@@ -211,6 +211,7 @@ func watch(dir string, profile int, events chan<- change) {
 }
 
 type candidate struct {
+	root int
 	tail
 	pid       uint32
 	checked   time.Time
@@ -222,7 +223,7 @@ type pool map[string]*candidate
 
 func (p pool) add(name string, profile int) {
 	if p[name] == nil {
-		p[name] = &candidate{size: -1}
+		p[name] = &candidate{size: -1, root: profile}
 	}
 }
 
@@ -259,8 +260,8 @@ func openByCodex(path string, ids map[uint32]bool) bool {
 func (p pool) scan(dir string, profile int, age time.Duration, ids map[uint32]bool) {
 	filepath.WalkDir(dir, func(name string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && d.Type().IsRegular() && rollout(name) {
-			if i, e := d.Info(); e == nil && (time.Since(i.ModTime()) < age || time.Since(i.ModTime()) < 24*time.Hour) {
-				p.add(name)
+			if i, e := d.Info(); e == nil && (time.Since(i.ModTime()) < age || openByCodex(name, ids)) {
+				p.add(name, profile)
 			}
 		}
 		return nil
@@ -283,9 +284,6 @@ func (p pool) sessions(c config, ids map[uint32]bool) []session {
 			item.livePIDs = nil
 			continue
 		}
-		if !grew && time.Since(info.ModTime()) >= age && time.Since(item.Last) >= age && item.pid == 0 {
-			continue
-		}
 		if item.pid != 0 && !ids[item.pid] {
 			item.pid = 0
 			item.livePIDs = nil
@@ -297,7 +295,11 @@ func (p pool) sessions(c config, ids map[uint32]bool) []session {
 		}
 		// Windows can defer last-write timestamps until a handle closes.
 		// Only fall back to fresh, growing transcripts observed with Codex running.
-		if item.pid == 0 && !grew && !liveWriter(item.livePIDs, ids, item.liveUntil, time.Now()) {
+		held := item.pid != 0 || openByCodex(file, ids)
+		if !held && !grew && !liveWriter(item.livePIDs, ids, item.liveUntil, time.Now()) {
+			if time.Since(info.ModTime()) > age {
+				delete(p, file)
+			}
 			continue
 		}
 		previous := item.Last
@@ -308,8 +310,10 @@ func (p pool) sessions(c config, ids map[uint32]bool) []session {
 			item.livePIDs = ids
 			item.liveUntil = time.Now().Add(min(age, 60*time.Second))
 		}
-		if item.pid != 0 || liveWriter(item.livePIDs, ids, item.liveUntil, time.Now()) {
-			list = append(list, applyHook(item.session))
+		if held || liveWriter(item.livePIDs, ids, item.liveUntil, time.Now()) {
+			s := applyHook(item.session)
+			s.profile = item.root
+			list = append(list, s)
 		}
 	}
 	return list
