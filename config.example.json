@@ -15,6 +15,7 @@
     "model" : true,
     "project" : true
   },
+  "showWhenOpen" : true,
   "strategy" : "activeFirst",
   "updateSeconds" : 5
 }

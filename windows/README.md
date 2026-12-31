@@ -27,6 +27,11 @@ Other commands include `start`, `stop`, `status`, and `logs`. The GUI executable
 
 ## Session visibility
 
+`showWhenOpen` defaults to true. A quiet open session displays Idle after `idleSeconds` (300 by default). Recent activity takes priority. If only the desktop app can be identified, the service displays Idle without project metadata unless a blacklist is configured. Set `showWhenOpen` to false to clear the card at timeout.
+
+To monitor several profiles, set `"codexHomes": ["C:/Profiles/Work/.codex", "D:/Personal/.codex"]`. Each directory must contain a sessions folder. Explicit profiles replace the default location. Check.cmd shows counts by profile without exposing paths.
+
+
 Only local drive paths under the current user's Codex home are supported. Set `CODEX_HOME` as a user environment variable before signing in if needed. WSL, remote containers, network drives, cloud-only tasks and ephemeral sessions are outside this build. The monitor watches the sessions directory recursively and uses Windows Restart Manager to confirm that a Codex process has the rollout open. When Windows cannot identify the owner, the monitor also accepts fresh events in a growing transcript for up to 60 seconds while a previously observed Codex process is still running. Process exit is checked every five seconds and open file ownership is rechecked every 30 seconds.
 
 For Waiting for approval, the optional hook command is `"%LOCALAPPDATA%\CodexRPC\codex-rpc.exe" hook` in cmd.exe. Use the equivalent absolute path in your Codex hook configuration and escape backslashes in JSON. Installation does not change Codex files.

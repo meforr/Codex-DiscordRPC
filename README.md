@@ -65,7 +65,8 @@ On macOS the settings file is `~/Library/Application Support/CodexRPC/config.jso
 | `show` | Independent booleans for `project`, `model`, `effort`, `branch`, `activity`, `elapsed` and `logo`. Hiding the project also hides the link. |
 | `blacklist` | Exact project names, recognized GitHub slugs or directory paths including descendants. Matching ignores case. For example, `["Payroll", "~/Work/Client", "org/internal"]`. Use a path for the strongest match. |
 | `strategy` | `activeFirst` prefers unfinished turns. `latest` takes the newest event. `appFirst` and `cliFirst` prefer their source. Recency breaks ties. |
-| `idleSeconds` | 10–86400, default 300. Completed turns display Idle. The session expires after this many seconds without a recognized event, even during a long command. |
+| `idleSeconds` | 10–86400, default 300. Completed turns display Idle. After this many seconds without a recognized event, an open session also switches to Idle. |
+| `showWhenOpen` | Defaults to true, including for older configurations. Retains the latest open session during inactivity. Set false to clear activity at the timeout. |
 | `updateSeconds` | 5–300, default 5. Minimum interval between activity updates. Clearing bypasses this delay. |
 | `githubButton` | Enables the anonymous GitHub check and public link. |
 | `logLevel` | `error`, `info` or `debug`. |
